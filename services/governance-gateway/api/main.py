@@ -44,6 +44,7 @@ class UserLogin(BaseModel):
 class ChatRequest(BaseModel):
     question: str
     max_sources: int = 3
+    session_id: str | None = None
 
 @app.post("/api/auth/register")
 def register(user: UserCreate, db: Session = Depends(get_db)):
@@ -83,7 +84,31 @@ def read_users_me(current_user: models.User = Depends(get_current_user)):
     }
 
 @app.post("/api/chat/ask")
-def ask_gateway(chat: ChatRequest, current_user: models.User = Depends(get_current_user)):
+def ask_gateway(chat: ChatRequest, current_user: models.User = Depends(get_current_user), db: Session = Depends(get_db)):
+    import json
+    
+    session_id = chat.session_id
+    if not session_id:
+        import uuid
+        session_id = str(uuid.uuid4())
+        
+    chat_session = db.query(models.ChatSession).filter(models.ChatSession.id == session_id).first()
+    if not chat_session:
+        chat_session = models.ChatSession(
+            id=session_id,
+            user_id=current_user.id,
+            title=chat.question[:30] + ("..." if len(chat.question) > 30 else "")
+        )
+        db.add(chat_session)
+        db.commit()
+    
+    if chat_session.user_id != current_user.id:
+        raise HTTPException(status_code=403, detail="Not your session")
+        
+    user_msg = models.ChatMessage(session_id=session_id, type='user', text=chat.question)
+    db.add(user_msg)
+    db.commit()
+
     # Build the strict User Role string to pass to the Gateway
     auth_role = "test_user"
     if current_user.role.lower() == "hcp" and current_user.is_verified_hcp:
@@ -102,7 +127,49 @@ def ask_gateway(chat: ChatRequest, current_user: models.User = Depends(get_curre
     )
     
     response = orchestrator.answer(payload)
-    return response.model_dump()
+    response_data = response.model_dump()
+    
+    ai_msg = models.ChatMessage(session_id=session_id, type='ai', response_json=json.dumps(response_data))
+    db.add(ai_msg)
+    db.commit()
+    
+    return response_data
+
+@app.get("/api/chat/sessions")
+def get_chat_sessions(current_user: models.User = Depends(get_current_user), db: Session = Depends(get_db)):
+    import json
+    sessions = db.query(models.ChatSession).filter(models.ChatSession.user_id == current_user.id).order_by(models.ChatSession.created_at.desc()).all()
+    
+    result = []
+    for s in sessions:
+        history = []
+        for msg in sorted(s.messages, key=lambda m: m.id):
+            if msg.type == 'user':
+                history.append({"type": "user", "text": msg.text, "id": msg.id})
+            elif msg.type == 'ai':
+                try:
+                    resp = json.loads(msg.response_json) if msg.response_json else None
+                except:
+                    resp = None
+                history.append({"type": "ai", "response": resp, "id": msg.id})
+            elif msg.type == 'error':
+                history.append({"type": "error", "text": msg.text, "id": msg.id})
+                
+        result.append({
+            "id": s.id,
+            "title": s.title,
+            "history": history
+        })
+    return result
+
+@app.delete("/api/chat/sessions/{session_id}")
+def delete_chat_session(session_id: str, current_user: models.User = Depends(get_current_user), db: Session = Depends(get_db)):
+    chat_session = db.query(models.ChatSession).filter(models.ChatSession.id == session_id, models.ChatSession.user_id == current_user.id).first()
+    if not chat_session:
+        raise HTTPException(status_code=404, detail="Session not found")
+    db.delete(chat_session)
+    db.commit()
+    return {"message": "Session deleted"}
 
 # --- ADMIN ROUTES ---
 @app.get("/api/admin/pending")

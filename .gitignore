@@ -39,3 +39,8 @@ node_modules/
 build/
 dist/
 .next/
+
+# Databases
+*.db
+*.sqlite
+*.sqlite3
