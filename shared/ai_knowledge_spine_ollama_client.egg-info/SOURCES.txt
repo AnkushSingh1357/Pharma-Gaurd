@@ -1,0 +1,12 @@
+pyproject.toml
+../ai_knowledge_spine_ollama_client.egg-info/PKG-INFO
+../ai_knowledge_spine_ollama_client.egg-info/SOURCES.txt
+../ai_knowledge_spine_ollama_client.egg-info/dependency_links.txt
+../ai_knowledge_spine_ollama_client.egg-info/requires.txt
+../ai_knowledge_spine_ollama_client.egg-info/top_level.txt
+../ollama_client/__init__.py
+../ollama_client/_bootstrap.py
+../ollama_client/client.py
+../ollama_client/integration.py
+../ollama_client/tests/test_client.py
+tests/test_client.py
